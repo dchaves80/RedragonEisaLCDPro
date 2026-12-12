@@ -7,6 +7,7 @@ Uso:
   python3 poc/gif.py info                      # solo lee: tamaño de pantalla, máximo de cuadros, perfil
   python3 poc/gif.py simular animacion.gif     # arma los paquetes y los muestra, no toca el teclado
   python3 poc/gif.py subir animacion.gif       # lo sube de verdad (solo por cable)
+  python3 poc/gif.py restaurar                 # como el reset del programa oficial
 
 Opciones de subir/simular: --intervalo MS (si no, el promedio del GIF), --max N.
 """
@@ -27,7 +28,7 @@ CMD_COMENZAR, CMD_TERMINAR, CMD_INFO = 0x01, 0x02, 0x03
 CMD_LEER_CFG, CMD_ESCRIBIR_CFG = 0x05, 0x06
 CMD_PREPARAR, CMD_DATOS = 0x23, 0x21
 CFG_LARGO = 0x31
-MODO_ANIMACION = 2
+MODO_IMAGEN, MODO_ANIMACION = 1, 2
 INTERVALO_MIN = 60
 
 
@@ -151,10 +152,10 @@ def bcd(n):
     return (n // 10) << 4 | (n % 10)
 
 
-def armar_cfg(base, n_cuadros, intervalo):
+def armar_cfg(base, n_cuadros, intervalo, modo=MODO_ANIMACION):
     c = bytearray(base[:CFG_LARGO].ljust(CFG_LARGO, b"\0"))
     c[0x00] = 0                                     # perfil 0, como el programa oficial
-    c[0x21] = MODO_ANIMACION
+    c[0x21] = modo
     c[0x22] = n_cuadros
     t = datetime.datetime.now()
     c[0x23:0x2A] = bytes([bcd(t.second), bcd(t.minute), bcd(t.hour), bcd(t.isoweekday() % 7),
@@ -178,7 +179,7 @@ def paquetes_subida(cfg, datos):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("accion", choices=["info", "simular", "subir"])
+    ap.add_argument("accion", choices=["info", "simular", "subir", "restaurar"])
     ap.add_argument("gif", nargs="?")
     ap.add_argument("--intervalo", type=int, help="ms entre cuadros (por defecto, el promedio del GIF)")
     ap.add_argument("--max", type=int, default=80, help="máximo de cuadros a subir")
@@ -186,7 +187,7 @@ def main():
 
     w, h, rotar, maximo, base = 240, 135, False, a.max, b""
     tec = None
-    if a.accion in ("info", "subir"):
+    if a.accion in ("info", "subir", "restaurar"):
         tec = Teclado(buscar_teclado())
         info, perfil, base = tec.info()
         w, h, rotar = info[0x1F], info[0x20], info[0x24] != 0
@@ -202,16 +203,25 @@ def main():
         if not (w and h):
             sys.exit("El teclado no informó el tamaño de la pantalla; no subo nada.")
 
-    if not a.gif:
-        sys.exit("Falta el GIF.")
-    cuadros, demora = leer_gif(a.gif, w, h, rotar)
-    if len(cuadros) > maximo:
-        print(f"El GIF tiene {len(cuadros)} cuadros; subo los primeros {maximo}.")
-        cuadros = cuadros[:maximo]
-    intervalo = max(INTERVALO_MIN, min(a.intervalo or demora, 0xFFFF))
-    datos = b"".join(rgb565(c, w, h) for c in cuadros)
-    pasos = list(paquetes_subida(armar_cfg(base, len(cuadros), intervalo), datos))
-    print(f"{len(cuadros)} cuadros de {w}x{h}, {intervalo} ms entre cuadros, {len(datos)} bytes, {len(pasos)} paquetes")
+    if a.accion == "restaurar":
+        # como el botón reset del oficial (fcn.0046f0a0): un cuadro negro, modo imagen, 0 cuadros
+        intervalo = base[0x2B] | base[0x2C] << 8 or 100
+        datos = bytes(tam_cuadro(w, h))
+        pasos = list(paquetes_subida(armar_cfg(base, 0, intervalo, MODO_IMAGEN), datos))
+        n_cuadros = 0
+        print(f"restaurar: un cuadro negro, modo imagen, 0 cuadros, {len(pasos)} paquetes")
+    else:
+        if not a.gif:
+            sys.exit("Falta el GIF.")
+        cuadros, demora = leer_gif(a.gif, w, h, rotar)
+        if len(cuadros) > maximo:
+            print(f"El GIF tiene {len(cuadros)} cuadros; subo los primeros {maximo}.")
+            cuadros = cuadros[:maximo]
+        n_cuadros = len(cuadros)
+        intervalo = max(INTERVALO_MIN, min(a.intervalo or demora, 0xFFFF))
+        datos = b"".join(rgb565(c, w, h) for c in cuadros)
+        pasos = list(paquetes_subida(armar_cfg(base, n_cuadros, intervalo), datos))
+        print(f"{n_cuadros} cuadros de {w}x{h}, {intervalo} ms entre cuadros, {len(datos)} bytes, {len(pasos)} paquetes")
 
     if a.accion == "simular":
         for i, (nombre, pkt, _) in enumerate(pasos):
@@ -221,7 +231,7 @@ def main():
                 print("…")
         return
 
-    espera = 50.0 if len(cuadros) > 50 else 5.0
+    espera = 50.0 if n_cuadros > 50 else 5.0
     inicio = time.monotonic()
     for i, (nombre, pkt, pausa) in enumerate(pasos, 1):
         try:
