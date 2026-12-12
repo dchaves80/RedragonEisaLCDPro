@@ -54,13 +54,15 @@ def hexa(b):
 
 def buscar_teclado():
     """Nodo hidraw de la interfaz 1 (canal de configuración) del K708 por cable."""
+    hay_receptor = False
     for nodo in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         uevent = open(os.path.join(nodo, "device/uevent")).read().upper()
         intf = os.path.basename(os.path.realpath(os.path.join(nodo, "device/..")))
-        if f"0003:0000{VID:04X}:0000{PID_24G:04X}" in uevent:
-            sys.exit("El teclado está por el receptor 2.4G: la pantalla solo se puede cargar por cable.")
+        hay_receptor |= f"0003:0000{VID:04X}:0000{PID_24G:04X}" in uevent
         if f"0003:0000{VID:04X}:0000{PID_CABLE:04X}" in uevent and intf.endswith(".1"):
             return "/dev/" + os.path.basename(nodo)
+    if hay_receptor:
+        sys.exit("El teclado está solo por el receptor 2.4G: la pantalla se carga únicamente por cable.")
     sys.exit("No encuentro el K708 (320f:511b) enchufado por cable.")
 
 
