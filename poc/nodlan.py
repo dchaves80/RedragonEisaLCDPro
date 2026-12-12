@@ -1,124 +1,138 @@
 #!/usr/bin/env python3
-"""Genera poc/nodlan.gif: animación NODLAN en ASCII para la pantalla de 240x135.
+"""Generate poc/nodlan.gif: a NODLAN ASCII animation for the 240x135 screen.
 
-- lluvia de caracteres en rojo apagado de fondo;
-- el logo NODLAN armado con caracteres, que se "decodifica" al principio;
-- un barrido cyan que recorre el logo, glitches con corrimiento de filas y separación de color;
-- línea de estado que se escribe sola con cursor que parpadea, esquinas biseladas.
+- dim red character rain in the background;
+- the NODLAN logo drawn with characters, "decoding" itself in the first frames;
+- a cyan sweep across the logo, glitch frames with row shifts and colour split;
+- a self-typing status line with a blinking cursor, chamfered corners.
 
-También guarda poc/nodlan-vista.png con todos los cuadros en una grilla, para revisarla.
+Also writes poc/nodlan-preview.png with every frame on a grid, for review.
 """
+import glob
 import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 W, H = 240, 135
-N = 36
-DEMORA = 90                                   # ms por cuadro
-NEGRO = (5, 0, 3)
-ROJO = (255, 0, 64)
-ROJO_OSC = (90, 0, 24)
-ROJO_MED = (160, 0, 40)
+FRAMES = 36
+DELAY = 90                                    # ms per frame
+BLACK = (5, 0, 3)
+RED = (255, 0, 64)
+RED_DARK = (90, 0, 24)
+RED_MID = (160, 0, 40)
 CYAN = (0, 240, 255)
-BLANCO = (255, 230, 240)
+WHITE = (255, 230, 240)
 
-FUENTE = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
-CW, CH = 5, 8                                 # celda de cada caracter
-COLS, FILAS = W // CW, 12                     # el logo y la lluvia usan las 12 filas de arriba
-GLIFOS = "#@%&$0101<>/\\|=+*NODLAN"
-LOGO_GLIFOS = "#@%&$8B0"
+FONT_CANDIDATES = ["/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf",
+                   "/usr/share/fonts/*/JetBrainsMono*Bold.ttf",
+                   "/usr/share/fonts/**/DejaVuSansMono-Bold.ttf"]
+CW, CH = 5, 8                                 # character cell size
+COLS, ROWS = W // CW, 12                      # logo and rain use the top 12 rows
+GLYPHS = "#@%&$0101<>/\\|=+*NODLAN"
+LOGO_GLYPHS = "#@%&$8B0"
 
+
+def find_font():
+    for pattern in FONT_CANDIDATES:
+        hits = glob.glob(pattern, recursive=True)
+        if hits:
+            return hits[0]
+    raise SystemExit("No bold monospace font found (install JetBrains Mono or DejaVu Sans Mono).")
+
+
+FONT = find_font()
 random.seed(708)
-chica = ImageFont.truetype(FUENTE, 8)
-estado_f = ImageFont.truetype(FUENTE, 9)
+small = ImageFont.truetype(FONT, 8)
+status_font = ImageFont.truetype(FONT, 9)
 
 
-def mascara_logo():
-    """Máscara del logo NODLAN en baja resolución: un valor por celda."""
-    m = Image.new("L", (COLS * 10, FILAS * 10), 0)
+def logo_mask():
+    """Low-resolution mask of the NODLAN logo: one value per character cell."""
+    m = Image.new("L", (COLS * 10, ROWS * 10), 0)
     d = ImageDraw.Draw(m)
-    tam = 40
-    while True:                               # la fuente más grande que entre con margen
-        grande = ImageFont.truetype(FUENTE, tam + 4)
-        caja = d.textbbox((0, 0), "NODLAN", font=grande)
-        if caja[2] - caja[0] > m.width * 0.92 or caja[3] - caja[1] > m.height * 0.86:
+    size = 40
+    while True:                               # largest font size that fits with a margin
+        big = ImageFont.truetype(FONT, size + 4)
+        box = d.textbbox((0, 0), "NODLAN", font=big)
+        if box[2] - box[0] > m.width * 0.92 or box[3] - box[1] > m.height * 0.86:
             break
-        tam += 4
-    grande = ImageFont.truetype(FUENTE, tam)
-    caja = d.textbbox((0, 0), "NODLAN", font=grande)
-    tw, th = caja[2] - caja[0], caja[3] - caja[1]
-    d.text(((m.width - tw) // 2 - caja[0], (m.height - th) // 2 - caja[1]), "NODLAN", font=grande, fill=255)
-    m = m.resize((COLS, FILAS), Image.Resampling.BOX)
-    return [[m.getpixel((c, f)) > 90 for c in range(COLS)] for f in range(FILAS)]
+        size += 4
+    big = ImageFont.truetype(FONT, size)
+    box = d.textbbox((0, 0), "NODLAN", font=big)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    d.text(((m.width - tw) // 2 - box[0], (m.height - th) // 2 - box[1]), "NODLAN", font=big, fill=255)
+    m = m.resize((COLS, ROWS), Image.Resampling.BOX)
+    return [[m.getpixel((c, r)) > 90 for c in range(COLS)] for r in range(ROWS)]
 
 
-LOGO = mascara_logo()
-LOGO_COLS = [c for c in range(COLS) if any(LOGO[f][c] for f in range(FILAS))]
+LOGO = logo_mask()
+LOGO_COLS = [c for c in range(COLS) if any(LOGO[r][c] for r in range(ROWS))]
 X0, X1 = min(LOGO_COLS), max(LOGO_COLS)
-LOGO_FILAS = [f for f in range(FILAS) if any(LOGO[f])]
-Y0, Y1 = min(LOGO_FILAS), max(LOGO_FILAS)
+LOGO_ROWS = [r for r in range(ROWS) if any(LOGO[r])]
+Y0, Y1 = min(LOGO_ROWS), max(LOGO_ROWS)
 
 
-def en_caja(f, c):
-    return Y0 - 1 <= f <= Y1 + 1 and X0 - 1 <= c <= X1 + 1
-
-# lluvia: una gota por columna, con velocidad y fase propias
-GOTAS = [(random.uniform(0.25, 0.7), random.uniform(0, FILAS + 8), random.randint(3, 7)) for _ in range(COLS)]
-CHARS = [[random.choice(GLIFOS) for _ in range(COLS)] for _ in range(FILAS)]
-LOGO_CH = [[random.choice(LOGO_GLIFOS) for _ in range(COLS)] for _ in range(FILAS)]
-ESTADO = ">_ NODLAN // GRID ONLINE"
-GLITCH = {9, 10, 22, 30}
+def in_logo_box(r, c):
+    return Y0 - 1 <= r <= Y1 + 1 and X0 - 1 <= c <= X1 + 1
 
 
-def cuadro(k):
-    im = Image.new("RGB", (W, H), NEGRO)
+# rain: one drop per column, each with its own speed, phase and length
+DROPS = [(random.uniform(0.25, 0.7), random.uniform(0, ROWS + 8), random.randint(3, 7)) for _ in range(COLS)]
+CHARS = [[random.choice(GLYPHS) for _ in range(COLS)] for _ in range(ROWS)]
+LOGO_CHARS = [[random.choice(LOGO_GLYPHS) for _ in range(COLS)] for _ in range(ROWS)]
+STATUS = ">_ NODLAN // GRID ONLINE"
+GLITCH_FRAMES = {9, 10, 22, 30}
+
+
+def frame(k):
+    im = Image.new("RGB", (W, H), BLACK)
     d = ImageDraw.Draw(im)
-    decod = min(1.0, k / 8)                   # 0 → 1 en los primeros 8 cuadros
-    barrido = X0 - 4 + (k * (X1 - X0 + 10)) // N
+    decoded = min(1.0, k / 8)                 # 0 → 1 over the first 8 frames
+    sweep = X0 - 4 + (k * (X1 - X0 + 10)) // FRAMES
 
-    for f in range(FILAS):
+    for r in range(ROWS):
         for c in range(COLS):
-            x, y = c * CW, 4 + f * CH
-            if LOGO[f][c]:
-                if random.random() > decod:   # todavía "decodificando"
-                    d.text((x, y), random.choice(GLIFOS), font=chica, fill=CYAN)
+            x, y = c * CW, 4 + r * CH
+            if LOGO[r][c]:
+                if random.random() > decoded:   # still "decoding"
+                    d.text((x, y), random.choice(GLYPHS), font=small, fill=CYAN)
                     continue
                 if random.random() < 0.08:
-                    LOGO_CH[f][c] = random.choice(LOGO_GLIFOS)
-                dist = abs(c - barrido)
-                col = BLANCO if dist == 0 else CYAN if dist <= 2 else ROJO
-                d.text((x, y), LOGO_CH[f][c], font=chica, fill=col)
-            elif not en_caja(f, c):
-                vel, fase, largo = GOTAS[c]
-                cabeza = (fase + k * vel * 2) % (FILAS + 8)
-                atras = cabeza - f
-                if 0 <= atras < largo:
+                    LOGO_CHARS[r][c] = random.choice(LOGO_GLYPHS)
+                dist = abs(c - sweep)
+                colour = WHITE if dist == 0 else CYAN if dist <= 2 else RED
+                d.text((x, y), LOGO_CHARS[r][c], font=small, fill=colour)
+            elif not in_logo_box(r, c):
+                speed, phase, length = DROPS[c]
+                head = (phase + k * speed * 2) % (ROWS + 8)
+                behind = head - r
+                if 0 <= behind < length:
                     if random.random() < 0.15:
-                        CHARS[f][c] = random.choice(GLIFOS)
-                    col = ROJO_MED if atras < 1 else ROJO_OSC
-                    d.text((x, y), CHARS[f][c], font=chica, fill=col)
+                        CHARS[r][c] = random.choice(GLYPHS)
+                    colour = RED_MID if behind < 1 else RED_DARK
+                    d.text((x, y), CHARS[r][c], font=small, fill=colour)
 
-    # línea de estado escrita de a poco, con cursor que parpadea
-    n = min(len(ESTADO), max(0, (k - 6) * 2))
-    texto = ESTADO[:n]
+    # status line typed out over time, with a blinking cursor
+    n = min(len(STATUS), max(0, (k - 6) * 2))
+    text = STATUS[:n]
     yb = H - 30
-    d.text((10, yb), texto, font=estado_f, fill=CYAN)
+    d.text((10, yb), text, font=status_font, fill=CYAN)
     if k % 4 < 2:
-        cx = 10 + d.textlength(texto, font=estado_f) + 1
+        cx = 10 + d.textlength(text, font=status_font) + 1
         d.rectangle([cx, yb + 1, cx + 4, yb + 10], fill=CYAN)
-    # barra de "carga" y nodo que late
-    largo = int((W - 20) * min(1, k / (N - 6)))
-    d.rectangle([10, H - 14, W - 10, H - 11], outline=ROJO_OSC)
-    d.rectangle([10, H - 14, 10 + largo, H - 11], fill=ROJO)
-    d.text((W - 62, yb), f"[{k * 3 % 100:02d}%]" if k < N - 6 else "[OK]", font=estado_f,
-           fill=ROJO if k < N - 6 else CYAN)
+    # progress bar and percentage
+    filled = int((W - 20) * min(1, k / (FRAMES - 6)))
+    d.rectangle([10, H - 14, W - 10, H - 11], outline=RED_DARK)
+    d.rectangle([10, H - 14, 10 + filled, H - 11], fill=RED)
+    d.text((W - 62, yb), f"[{k * 3 % 100:02d}%]" if k < FRAMES - 6 else "[OK]", font=status_font,
+           fill=RED if k < FRAMES - 6 else CYAN)
 
-    # esquinas biseladas
+    # chamfered corners
     L, b = 14, 3
     for (x, y, sx, sy) in [(1, 1, 1, 1), (W - 2, 1, -1, 1), (1, H - 2, 1, -1), (W - 2, H - 2, -1, -1)]:
-        d.line([(x, y + sy * L), (x, y + sy * b), (x + sx * b, y), (x + sx * L, y)], fill=ROJO, width=1)
+        d.line([(x, y + sy * L), (x, y + sy * b), (x + sx * b, y), (x + sx * L, y)], fill=RED, width=1)
 
-    if k in GLITCH:
+    if k in GLITCH_FRAMES:
         im = glitch(im)
     return im
 
@@ -130,22 +144,22 @@ def glitch(im):
     im = Image.merge("RGB", (r, g, b))
     for _ in range(4):
         y = random.randint(0, H - 8)
-        alto = random.randint(2, 7)
-        tira = im.crop((0, y, W, y + alto))
-        im.paste(ImageChops.offset(tira, random.choice([-14, -8, 8, 14]), 0), (0, y))
+        height = random.randint(2, 7)
+        strip = im.crop((0, y, W, y + height))
+        im.paste(ImageChops.offset(strip, random.choice([-14, -8, 8, 14]), 0), (0, y))
     return im
 
 
 def main():
-    cuadros = [cuadro(k) for k in range(N)]
-    cuadros[0].save("poc/nodlan.gif", save_all=True, append_images=cuadros[1:], duration=DEMORA, loop=0)
+    frames = [frame(k) for k in range(FRAMES)]
+    frames[0].save("poc/nodlan.gif", save_all=True, append_images=frames[1:], duration=DELAY, loop=0)
     cols = 6
-    filas = -(-N // cols)
-    hoja = Image.new("RGB", (cols * (W + 4), filas * (H + 4)), (40, 40, 40))
-    for i, c in enumerate(cuadros):
-        hoja.paste(c, ((i % cols) * (W + 4), (i // cols) * (H + 4)))
-    hoja.save("poc/nodlan-vista.png")
-    print(f"poc/nodlan.gif: {N} cuadros de {W}x{H} a {DEMORA} ms")
+    rows = -(-FRAMES // cols)
+    sheet = Image.new("RGB", (cols * (W + 4), rows * (H + 4)), (40, 40, 40))
+    for i, f in enumerate(frames):
+        sheet.paste(f, ((i % cols) * (W + 4), (i // cols) * (H + 4)))
+    sheet.save("poc/nodlan-preview.png")
+    print(f"poc/nodlan.gif: {FRAMES} frames of {W}x{H} at {DELAY} ms")
 
 
 if __name__ == "__main__":
