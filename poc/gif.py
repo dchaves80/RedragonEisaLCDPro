@@ -234,13 +234,17 @@ def main():
     espera = 50.0 if n_cuadros > 50 else 5.0
     inicio = time.monotonic()
     for i, (nombre, pkt, pausa) in enumerate(pasos, 1):
+        t0 = time.monotonic()
         try:
-            tec.transaccion(pkt, espera)
+            # 0x23 borra la memoria de la pantalla: tarda según la cantidad de cuadros (36 → más de 5 s)
+            tec.transaccion(pkt, 60.0 if nombre == "preparar" else espera)
         except Exception as e:
             print(f"\nfalló en el paquete {i}/{len(pasos)} ({nombre}): {e}")
             if nombre == "datos":
                 tec.transaccion(paquete(CMD_TERMINAR))
             sys.exit(1)
+        if nombre == "preparar":
+            print(f"preparar (0x23): {time.monotonic() - t0:.1f} s")
         if pausa:
             time.sleep(pausa)
         if i % 200 == 0 or i == len(pasos):
